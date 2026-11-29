@@ -63,8 +63,15 @@ def compute_aqi(pred_dict):
 # ==================================================================== LOAD MODEL & DATA
 @st.cache_resource
 def load_model():
-    """Load trained model bundle."""
-    return joblib.load(ARTIFACTS_DIR / "model.joblib")
+    """Load trained model bundle, train if missing."""
+    model_path = ARTIFACTS_DIR / "model.joblib"
+
+    if not model_path.exists():
+        with st.spinner("🔄 Training model (first run, ~2 min)..."):
+            from train_fast import train_all_fast
+            train_all_fast()
+
+    return joblib.load(model_path)
 
 @st.cache_data
 def load_kaggle_data():
