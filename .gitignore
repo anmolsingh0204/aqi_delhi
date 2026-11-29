@@ -1,0 +1,8 @@
+artifacts_fast/
+artifacts_simple/
+__pycache__/
+*.pyc
+venv/
+.env
+*.joblib
+*.parquet
