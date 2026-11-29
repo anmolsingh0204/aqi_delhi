@@ -13,7 +13,7 @@ import streamlit as st
 from pathlib import Path
 
 # ==================================================================== CONFIG
-ARTIFACTS_DIR = Path("artifacts_fast")
+ARTIFACTS_DIR = Path(".")
 POLLUTANTS = ["pm2_5", "pm10", "carbon_monoxide", "nitrogen_dioxide",
               "sulphur_dioxide", "ozone", "dust"]
 TARGETS = POLLUTANTS + ["us_aqi", "european_aqi"]
@@ -63,24 +63,17 @@ def compute_aqi(pred_dict):
 # ==================================================================== LOAD MODEL & DATA
 @st.cache_resource
 def load_model():
-    """Load trained model bundle, train if missing."""
-    model_path = ARTIFACTS_DIR / "model.joblib"
-
-    if not model_path.exists():
-        with st.spinner("🔄 Training model (first run, ~2 min)..."):
-            from train_fast import train_all_fast
-            train_all_fast()
-
+    """Load trained model bundle from root."""
+    model_path = Path("model.joblib")
     return joblib.load(model_path)
 
 @st.cache_data
 def load_kaggle_data():
-    """Load Kaggle data for feature creation."""
-    cache_path = Path.home() / ".cache" / "kagglehub" / "datasets" / "sumanbera19" / "delhi-air-quality-dataset-20232025-aqi-data" / "versions" / "1"
-    csv_files = list(cache_path.glob("*.csv"))
-    if not csv_files:
+    """Load Kaggle data from local CSV (works on Streamlit Cloud)."""
+    local_csv = Path("data/kaggle_aqi.csv")
+    if not local_csv.exists():
         return None
-    df = pd.read_csv(csv_files[0])
+    df = pd.read_csv(local_csv)
     df["date"] = pd.to_datetime(df["date"])
     df = df.set_index("date").sort_index()
     return df[TARGETS + ["hour", "day_of_week", "month"]].copy()
@@ -162,7 +155,7 @@ def forecast_next(bundle, df, n_hours=168):
 # ==================================================================== LOAD
 bundle = load_model()
 df = load_kaggle_data()
-meta = json.loads((ARTIFACTS_DIR / "meta.json").read_text())
+meta = json.loads((Path("meta.json")).read_text())
 
 # Generate forecast
 forecast = forecast_next(bundle, df)
@@ -345,8 +338,8 @@ with t3:
     st.subheader("Model Performance (Validation & Test)")
 
     # Load metrics
-    metrics_df = pd.read_parquet(ARTIFACTS_DIR / "metrics.parquet")
-    test_df = pd.read_parquet(ARTIFACTS_DIR / "test_results.parquet")
+    metrics_df = pd.read_parquet(Path("metrics.parquet"))
+    test_df = pd.read_parquet(Path("test_results.parquet"))
 
     # Summary stats
     col1, col2 = st.columns(2)

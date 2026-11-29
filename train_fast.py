@@ -22,13 +22,12 @@ ARTIFACTS_DIR = Path("artifacts_fast")
 
 # ==================================================================== DATA LOADING
 def load_kaggle_data():
-    """Load and preprocess Kaggle hourly data."""
-    cache_path = Path.home() / ".cache" / "kagglehub" / "datasets" / "sumanbera19" / "delhi-air-quality-dataset-20232025-aqi-data" / "versions" / "1"
-    csv_files = list(cache_path.glob("*.csv"))
-    if not csv_files:
-        raise FileNotFoundError("Kaggle dataset not found. Run kagglehub download first.")
+    """Load and preprocess Kaggle hourly data from local CSV."""
+    local_csv = Path("data/kaggle_aqi.csv")
+    if not local_csv.exists():
+        raise FileNotFoundError("Local CSV not found at data/kaggle_aqi.csv")
 
-    df = pd.read_csv(csv_files[0])
+    df = pd.read_csv(local_csv)
     df["date"] = pd.to_datetime(df["date"])
     df = df.set_index("date").sort_index()
 
