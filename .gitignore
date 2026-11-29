@@ -4,4 +4,6 @@ __pycache__/
 *.pyc
 venv/
 .env
-*.parquet
+# Allow root-level parquet files for Streamlit Cloud
+!metrics.parquet
+!test_results.parquet
