@@ -1,5 +1,5 @@
 """
-Simple Streamlit App for Delhi AQI Forecasting - Uses fast trained model.
+Enhanced Streamlit App for Delhi AQI Forecasting - LightGBM Model.
 Run with: streamlit run app_simple.py
 """
 
@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 import plotly.express as px
 import streamlit as st
 from pathlib import Path
+from datetime import datetime, timedelta
 
 # ==================================================================== CONFIG
 ARTIFACTS_DIR = Path(".")
@@ -24,7 +25,7 @@ UNITS = {p: "µg/m³" for p in POLLUTANTS}
 UNITS.update({"us_aqi": "AQI", "european_aqi": "AQI"})
 
 HORIZONS = [1, 3, 6, 12, 24, 48, 168]
-HORIZON_LABELS = {1: "1h", 3: "3h", 6: "6h", 12: "12h", 24: "1d", 48: "2d", 168: "7d"}
+HORIZON_LABELS = {1: "1h", 3: "3h", 6: "6h", 12: "12h", 24: "24h", 48: "48h", 168: "168h"}
 
 # CPCB AQI breakpoints (µg/m³ except CO in mg/m³)
 BP = {
@@ -59,6 +60,10 @@ def compute_aqi(pred_dict):
         # Convert µg/m³ to mg/m³ for CO
         subs["carbon_monoxide"] = subindex("carbon_monoxide", 0.85 * pred_dict["carbon_monoxide"] / 1000.0)
     return max(subs.values()) if subs else np.nan, subs
+
+def get_forecast_datetime(base_time, hours_ahead):
+    """Get the actual datetime for a forecast horizon."""
+    return base_time + timedelta(hours=hours_ahead)
 
 # ==================================================================== LOAD MODEL & DATA
 @st.cache_resource
@@ -160,6 +165,11 @@ meta = json.loads((Path("meta.json")).read_text())
 # Generate forecast
 forecast = forecast_next(bundle, df)
 
+# Get the base time (last data point in training data)
+base_time = df.index[-1]
+# Current actual time
+now = pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None)
+
 # ==================================================================== UI
 st.set_page_config(
     page_title="Delhi AQI Forecaster",
@@ -182,56 +192,71 @@ st.markdown("""
         background: #161b22; border-radius: 8px; border: 1px solid #30363d;}
     .stTabs [aria-selected="true"] {background: linear-gradient(90deg, #238636, #2ea043) !important; color: white !important;}
     div[data-testid="metric-container"] {background: #161b22; border: 1px solid #30363d; padding: 1rem; border-radius: 8px;}
+    .time-badge {display: inline-block; padding: 0.25rem 0.75rem; border-radius: 20px;
+        background: #238636; color: white; font-size: 0.85rem; font-weight: 500; margin: 0.25rem;}
+    .forecast-time {font-size: 0.9rem; color: #8b949e; margin-top: 0.25rem;}
 </style>
 """, unsafe_allow_html=True)
 
 # Header
 st.markdown('<h1 class="main-header">🌫️ Delhi Air Quality Forecaster</h1>', unsafe_allow_html=True)
-st.markdown('<p class="sub-header">7-Day Hourly Forecast • All Pollutants • LightGBM Model Trained on 2023-2025 Kaggle Data</p>', unsafe_allow_html=True)
+st.markdown('<p class="sub-header">LightGBM Model • Trained on Kaggle Delhi AQI 2023-2025 • Hourly Forecasts</p>', unsafe_allow_html=True)
+
+# Time reference bar
+st.markdown(f"""
+<div style="display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; margin-bottom: 1rem;">
+    <span class="time-badge">📅 Forecast Base: {base_time.strftime('%a, %d %b %Y %H:%M IST')}</span>
+    <span class="time-badge">🕐 Current Time: {now.strftime('%a, %d %b %Y %H:%M IST')}</span>
+    <span class="time-badge">🤖 Model Built: {meta['built'][:16]}</span>
+</div>
+""", unsafe_allow_html=True)
 
 # Status bar
 col1, col2, col3, col4 = st.columns(4)
 with col1:
     st.metric("Model", "LightGBM")
 with col2:
-    st.metric("Training Data", "2023-2024")
+    st.metric("Train Period", "2023-2024")
 with col3:
-    st.metric("Test Data", "2025")
+    st.metric("Test Period", "2025")
 with col4:
     st.metric("Pollutants", len(POLLUTANTS))
 
-st.caption(f"**Model built:** {meta['built'][:16]} | **Train samples:** {meta['n_train_samples']:,} | **Test samples:** {meta['n_test_samples']:,} | **Disclaimer:** Indicative only, not official CPCB data")
+st.caption(f"**Train samples:** {meta['n_train_samples']:,} | **Test samples:** {meta['n_test_samples']:,} | **Disclaimer:** Indicative only, not official CPCB data")
 
-# Sidebar
+# Sidebar - Cleaned up
 with st.sidebar:
     st.header("🎛️ Controls")
 
     # Pollutant selector
     all_targets = TARGETS
-    sel = st.selectbox("Select Target", all_targets, format_func=lambda p: f"{NICE[p]} ({UNITS[p]})")
+    sel = st.selectbox("Select Pollutant/Target", all_targets, format_func=lambda p: f"{NICE[p]} ({UNITS[p]})")
 
     st.divider()
-    st.write(f"**Last data point:** {df.index[-1]}")
-    st.write(f"**Model:** LightGBM")
-    st.write(f"**Horizons:** {', '.join([HORIZON_LABELS[h] for h in HORIZONS])}")
+
+    st.markdown("**Available Horizons:**")
+    horizon_cols = st.columns(2)
+    for i, h in enumerate(HORIZONS):
+        with horizon_cols[i % 2]:
+            st.caption(f"• {HORIZON_LABELS[h]} ({h}h)")
 
     st.divider()
-    st.markdown("### 📥 Download")
-    if st.button("Download Forecast (CSV)", use_container_width=True):
-        # Create forecast dataframe
+    st.markdown("### 📥 Download Forecast")
+    if st.button("Download Full Forecast (CSV)", use_container_width=True):
         fc_data = []
         for target_name, pred in forecast.items():
             fc_data.append({
                 "target": target_name,
-                "name": NICE[target_name],
-                "unit": UNITS[target_name],
+                "name": NICE.get(target_name.split("_h")[0], target_name),
+                "horizon_h": int(target_name.split("_h")[1]) if "_h" in target_name else 0,
+                "unit": UNITS.get(target_name.split("_h")[0], ""),
                 "prediction": pred["prediction"],
                 "lower_80": pred["lower_80"],
                 "upper_80": pred["upper_80"],
                 "model": pred["model"]
             })
         fc_df = pd.DataFrame(fc_data)
-        st.download_button("Download", fc_df.to_csv(index=False), "delhi_aqi_forecast.csv", use_container_width=True)
+        st.download_button("Download CSV", fc_df.to_csv(index=False), "delhi_aqi_forecast.csv", use_container_width=True)
 
 # ==================================================================== TABS
 t1, t2, t3, t4 = st.tabs([
@@ -241,33 +266,51 @@ t1, t2, t3, t4 = st.tabs([
     "📋 About"
 ])
 
-# TAB 1: Current Forecast
+# ==================================================================== TAB 1: CURRENT FORECAST
 with t1:
-    st.subheader("Current Forecast (Next 168 hours / 7 days)")
+    st.subheader("Current Forecast Overview")
 
     # AQI card - use 1-hour horizon predictions (next hour)
     next_hour_preds = {k.replace("_h1", ""): v["prediction"] for k, v in forecast.items() if k.endswith("_h1")}
     aqi_val, subs = compute_aqi(next_hour_preds)
+
+    # Next hour datetime
+    next_hour_dt = get_forecast_datetime(base_time, 1)
+
     if not np.isnan(aqi_val):
         cat_i = int(cat_idx([aqi_val])[0])
         dominant = max(subs, key=subs.get) if subs else "-"
         st.markdown(f"""
         <div class="aqi-card" style="background: {COLORS[cat_i]}20; border: 3px solid {COLORS[cat_i]};">
-            <div style="font-size: 1rem; color: #8b949e; margin-bottom: 0.5rem;">Approximate CPCB AQI (Next Hour)</div>
+            <div style="font-size: 1rem; color: #8b949e; margin-bottom: 0.5rem;">
+                Approximate CPCB AQI — Next Hour
+                <br><span class="forecast-time">Valid for: {next_hour_dt.strftime('%a, %d %b %Y %H:%M IST')}</span>
+            </div>
             <div style="font-size: 4rem; font-weight: 700; color: {COLORS[cat_i]};">{aqi_val:.0f}</div>
             <div style="font-size: 1.5rem; font-weight: 600; color: {COLORS[cat_i]}; margin: 0.5rem 0;">{CATS[cat_i]}</div>
-            <div style="font-size: 0.9rem; color: #8b949e;">Dominant: {NICE.get(dominant, dominant)}</div>
+            <div style="font-size: 0.9rem; color: #8b949e;">Dominant Pollutant: {NICE.get(dominant, dominant)}</div>
         </div>
         """, unsafe_allow_html=True)
 
-    # Sub-index table
+    # Sub-index table with colors
     st.markdown("### CPCB Sub-Indices (Next Hour)")
-    sub_df = pd.DataFrame([{"Pollutant": NICE[p], "Sub-index": v} for p, v in subs.items()])
+    st.caption(f"Forecast time: {next_hour_dt.strftime('%a, %d %b %Y %H:%M IST')}")
+    sub_df = pd.DataFrame([{"Pollutant": NICE[p], "Sub-index": int(v), "Category": CATS[int(cat_idx([v])[0])]} for p, v in subs.items()])
     sub_df = sub_df.sort_values("Sub-index", ascending=False)
-    st.dataframe(sub_df, use_container_width=True, hide_index=True)
 
-    # All forecasts table
-    st.markdown("### All Targets - Next Hour Forecast")
+    # Color the sub-index column
+    def color_subindex(val):
+        idx = int(cat_idx([val])[0])
+        return f'background-color: {COLORS[idx]}40; color: {COLORS[idx]}; font-weight: bold'
+
+    st.dataframe(
+        sub_df.style.applymap(color_subindex, subset=["Sub-index"]).format({"Sub-index": "{:.0f}"}),
+        use_container_width=True, hide_index=True
+    )
+
+    # All targets - Next Hour Forecast table with datetime
+    st.markdown("### All Targets — Next Hour Forecast")
+    st.caption(f"Forecast time: {next_hour_dt.strftime('%a, %d %b %Y %H:%M IST')}")
     fc_data = []
     for target_name, pred in forecast.items():
         if target_name.endswith("_h1"):  # Only 1-hour horizon
@@ -281,24 +324,54 @@ with t1:
     fc_df = pd.DataFrame(fc_data)
     st.dataframe(fc_df, use_container_width=True, hide_index=True)
 
-    # Today's Forecast (Next 24h) - Multi-horizon for all pollutants
+    # Today's Forecast (Next 24h) - Multi-horizon for all pollutants with actual dates
     st.markdown("### Today's Forecast (Next 24 Hours)")
-    st.caption("Model predicts at specific horizons: 1h, 3h, 6h, 12h, 24h")
+
     today_horizons = [1, 3, 6, 12, 24]
     today_data = []
     for h in today_horizons:
-        row = {"Horizon": HORIZON_LABELS[h]}
+        forecast_dt = get_forecast_datetime(base_time, h)
+        row = {
+            "Horizon": HORIZON_LABELS[h],
+            "Forecast Time": forecast_dt.strftime('%a %d %b, %H:%M'),
+        }
         for p in POLLUTANTS:
             key = f"{p}_h{h}"
             if key in forecast:
-                row[NICE[p]] = f"{forecast[key]['prediction']:.1f} {UNITS[p]}"
+                row[NICE[p]] = f"{forecast[key]['prediction']:.1f}"
             else:
                 row[NICE[p]] = "—"
         today_data.append(row)
     today_df = pd.DataFrame(today_data)
     st.dataframe(today_df, use_container_width=True, hide_index=True)
 
-# TAB 2: By Pollutant
+    st.caption("Values in µg/m³ | Model predicts at discrete horizons (not continuous hourly)")
+
+    # 7-Day Outlook Summary
+    st.markdown("### 7-Day Outlook Summary")
+    st.caption("Daily snapshots at 24h, 48h, 168h horizons")
+
+    daily_horizons = [24, 48, 168]
+    daily_data = []
+    for h in daily_horizons:
+        forecast_dt = get_forecast_datetime(base_time, h)
+        # Calculate AQI for this horizon
+        h_preds = {k.replace(f"_h{h}", ""): v["prediction"] for k, v in forecast.items() if k.endswith(f"_h{h}")}
+        h_aqi, h_subs = compute_aqi(h_preds)
+
+        daily_data.append({
+            "Day": f"Day {h//24}" if h < 168 else "Day 7",
+            "Date": forecast_dt.strftime('%a, %d %b %Y'),
+            "Time": forecast_dt.strftime('%H:%M'),
+            "AQI": f"{h_aqi:.0f}" if not np.isnan(h_aqi) else "—",
+            "Category": CATS[int(cat_idx([h_aqi])[0])] if not np.isnan(h_aqi) else "—",
+            "Dominant": max(h_subs, key=h_subs.get) if h_subs else "—",
+        })
+    daily_df = pd.DataFrame(daily_data)
+    daily_df["Dominant"] = daily_df["Dominant"].map(lambda x: NICE.get(x, x) if x != "—" else "—")
+    st.dataframe(daily_df, use_container_width=True, hide_index=True)
+
+# ==================================================================== TAB 2: BY POLLUTANT
 with t2:
     st.subheader(f"{NICE[sel]} - Multi-Horizon Forecast")
 
@@ -308,9 +381,11 @@ with t2:
         key = f"{sel}_h{h}"
         if key in forecast:
             p = forecast[key]
+            forecast_dt = get_forecast_datetime(base_time, h)
             horizons_data.append({
                 "Horizon": HORIZON_LABELS[h],
-                "Hours": h,
+                "Hours Ahead": h,
+                "Forecast Time": forecast_dt,
                 "Prediction": p["prediction"],
                 "Lower 80%": p["lower_80"],
                 "Upper 80%": p["upper_80"]
@@ -319,39 +394,51 @@ with t2:
     if horizons_data:
         hdf = pd.DataFrame(horizons_data)
 
-        # Plot
+        # Plot with actual datetime on x-axis
         fig = go.Figure()
         fig.add_scatter(
-            x=hdf["Hours"], y=hdf["Upper 80%"],
+            x=hdf["Forecast Time"], y=hdf["Upper 80%"],
             line=dict(width=0), showlegend=False, hoverinfo="skip"
         )
         fig.add_scatter(
-            x=hdf["Hours"], y=hdf["Lower 80%"],
+            x=hdf["Forecast Time"], y=hdf["Lower 80%"],
             fill="tonexty", fillcolor="rgba(255,153,0,0.2)",
-            line=dict(width=0), name="80% CI"
+            line=dict(width=0), name="80% Confidence Interval"
         )
         fig.add_scatter(
-            x=hdf["Hours"], y=hdf["Prediction"],
+            x=hdf["Forecast Time"], y=hdf["Prediction"],
             name="Forecast", mode="lines+markers",
             line=dict(color="#ff9900", width=3),
             marker=dict(size=10)
         )
         fig.update_layout(
-            template="plotly_dark", height=400,
-            yaxis_title=f"{NICE[sel]} ({UNITS[sel]})", xaxis_title="Hours Ahead",
-            hovermode="x unified", xaxis_type="log"
+            template="plotly_dark", height=450,
+            yaxis_title=f"{NICE[sel]} ({UNITS[sel]})", xaxis_title="Date & Time",
+            hovermode="x unified",
+            xaxis=dict(tickformat="%a %d %b\n%H:%M")
         )
         st.plotly_chart(fig, use_container_width=True)
 
-        # Table
-        st.markdown("### Forecast Table")
+        # Interactive table with actual forecast times
+        st.markdown("### Forecast Details")
         display_df = hdf.copy()
+        display_df["Forecast Time"] = display_df["Forecast Time"].dt.strftime('%a, %d %b %Y %H:%M IST')
         display_df["Prediction"] = display_df["Prediction"].round(1)
         display_df["Lower 80%"] = display_df["Lower 80%"].round(1)
         display_df["Upper 80%"] = display_df["Upper 80%"].round(1)
+        display_df = display_df[["Horizon", "Forecast Time", "Prediction", "Lower 80%", "Upper 80%"]]
         st.dataframe(display_df, use_container_width=True, hide_index=True)
 
-# TAB 3: Model Performance
+        # Quick stats
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.metric("Next Hour (1h)", f"{hdf[hdf['Hours Ahead']==1]['Prediction'].values[0]:.1f} {UNITS[sel]}")
+        with c2:
+            st.metric("Tomorrow (24h)", f"{hdf[hdf['Hours Ahead']==24]['Prediction'].values[0]:.1f} {UNITS[sel]}")
+        with c3:
+            st.metric("In 7 Days (168h)", f"{hdf[hdf['Hours Ahead']==168]['Prediction'].values[0]:.1f} {UNITS[sel]}")
+
+# ==================================================================== TAB 3: MODEL PERFORMANCE
 with t3:
     st.subheader("Model Performance (Validation & Test)")
 
@@ -367,6 +454,7 @@ with t3:
             "R2": "mean", "MAE": "mean", "skill": "mean"
         }).round(3)
         val_summary.index = [NICE.get(i, i) for i in val_summary.index]
+        val_summary.columns = ["Avg R²", "Avg MAE", "Avg Skill vs Persistence"]
         st.dataframe(val_summary, use_container_width=True)
 
     with col2:
@@ -375,6 +463,7 @@ with t3:
             "test_R2": "mean", "test_MAE": "mean", "test_skill": "mean"
         }).round(3)
         test_summary.index = [NICE.get(i, i) for i in test_summary.index]
+        test_summary.columns = ["Avg R²", "Avg MAE", "Avg Skill vs Persistence"]
         st.dataframe(test_summary, use_container_width=True)
 
     # Heatmap: R2 by target and horizon
@@ -388,7 +477,8 @@ with t3:
     fig = px.imshow(
         pivot, text_auto=".2f", aspect="auto",
         color_continuous_scale="RdYlGn", zmin=0, zmax=1,
-        labels=dict(x="Horizon", y="Target", color="R²")
+        labels=dict(x="Horizon", y="Target", color="R²"),
+        title="Green = Good (R² → 1), Red = Poor (R² → 0)"
     )
     fig.update_layout(template="plotly_dark", height=400)
     st.plotly_chart(fig, use_container_width=True)
@@ -399,9 +489,10 @@ with t3:
     display_metrics["Target"] = display_metrics["base_target"].map(lambda x: NICE.get(x, x))
     display_metrics["Horizon"] = display_metrics["horizon"].map(HORIZON_LABELS)
     display_metrics = display_metrics[["Target", "Horizon", "MAE", "RMSE", "R2", "skill"]].round(3)
+    display_metrics.columns = ["Target", "Horizon", "MAE", "RMSE", "R²", "Skill"]
     st.dataframe(display_metrics, use_container_width=True, hide_index=True)
 
-# TAB 4: About
+# ==================================================================== TAB 4: ABOUT
 with t4:
     st.subheader("About This Model")
     st.markdown("""
