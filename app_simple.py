@@ -304,7 +304,7 @@ with t1:
         return f'background-color: {COLORS[idx]}40; color: {COLORS[idx]}; font-weight: bold'
 
     st.dataframe(
-        sub_df.style.applymap(color_subindex, subset=["Sub-index"]).format({"Sub-index": "{:.0f}"}),
+        sub_df.style.map(color_subindex, subset=["Sub-index"]).format({"Sub-index": "{:.0f}"}),
         use_container_width=True, hide_index=True
     )
 
