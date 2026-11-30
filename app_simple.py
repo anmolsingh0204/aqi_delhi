@@ -438,6 +438,93 @@ with t2:
         with c3:
             st.metric("In 7 Days (168h)", f"{hdf[hdf['Hours Ahead']==168]['Prediction'].values[0]:.1f} {UNITS[sel]}")
 
+    # ==================================================================== HISTORICAL LOOKUP (in Tab 2)
+    st.divider()
+    st.subheader("📅 Historical Lookup — Actual Past AQI")
+    st.caption("Select any date from the training data (2023-2025) to see actual recorded values")
+
+    # Date picker for historical data
+    hist_min = df.index.min().date()
+    hist_max = df.index.max().date()
+    selected_date = st.date_input(
+        "Pick a date",
+        value=hist_max,
+        min_value=hist_min,
+        max_value=hist_max,
+        key="hist_date_picker"
+    )
+
+    if selected_date:
+        selected_ts = pd.Timestamp(selected_date)
+        # Get data for that day
+        day_data = df[df.index.date == selected_date]
+
+        if len(day_data) > 0:
+            st.markdown(f"### Actual Data for {selected_date.strftime('%a, %d %b %Y')}")
+
+            # Hourly chart for selected pollutant
+            if sel in day_data.columns:
+                fig_hist = go.Figure()
+                fig_hist.add_scatter(
+                    x=day_data.index, y=day_data[sel],
+                    mode="lines+markers", name=NICE[sel],
+                    line=dict(color="#58a6ff", width=2), marker=dict(size=6)
+                )
+                fig_hist.update_layout(
+                    template="plotly_dark", height=300,
+                    yaxis_title=f"{NICE[sel]} ({UNITS[sel]})", xaxis_title="Time",
+                    hovermode="x unified", margin=dict(t=20)
+                )
+                st.plotly_chart(fig_hist, use_container_width=True)
+
+            # All pollutants table for that day
+            hist_data = []
+            for p in POLLUTANTS:
+                if p in day_data.columns:
+                    daily_avg = day_data[p].mean()
+                    daily_min = day_data[p].min()
+                    daily_max = day_data[p].max()
+                    hist_data.append({
+                        "Pollutant": NICE[p],
+                        "Avg": f"{daily_avg:.1f}",
+                        "Min": f"{daily_min:.1f}",
+                        "Max": f"{daily_max:.1f}",
+                        "Unit": UNITS[p]
+                    })
+
+            # Add AQI indices
+            for aqi_type in ["us_aqi", "european_aqi"]:
+                if aqi_type in day_data.columns:
+                    daily_avg = day_data[aqi_type].mean()
+                    hist_data.append({
+                        "Pollutant": NICE[aqi_type],
+                        "Avg": f"{daily_avg:.0f}",
+                        "Min": f"{day_data[aqi_type].min():.0f}",
+                        "Max": f"{day_data[aqi_type].max():.0f}",
+                        "Unit": "AQI"
+                    })
+
+            hist_df = pd.DataFrame(hist_data)
+            st.dataframe(hist_df, use_container_width=True, hide_index=True)
+
+            # Compute approximate CPCB AQI for that day
+            day_avg = {p: day_data[p].mean() for p in POLLUTANTS if p in day_data.columns}
+            if day_avg:
+                aqi_val, subs = compute_aqi(day_avg)
+                if not np.isnan(aqi_val):
+                    cat_i = int(cat_idx([aqi_val])[0])
+                    dominant = max(subs, key=subs.get) if subs else "-"
+                    st.markdown(f"""
+                    <div class="aqi-card" style="background: {COLORS[cat_i]}20; border: 3px solid {COLORS[cat_i]}; margin-top: 1rem;">
+                        <div style="font-size: 1rem; color: #8b949e; margin-bottom: 0.5rem;">Approximate CPCB AQI (Daily Average)</div>
+                        <div style="font-size: 3rem; font-weight: 700; color: {COLORS[cat_i]};">{aqi_val:.0f}</div>
+                        <div style="font-size: 1.3rem; font-weight: 600; color: {COLORS[cat_i]}; margin: 0.5rem 0;">{CATS[cat_i]}</div>
+                        <div style="font-size: 0.9rem; color: #8b949e;">Dominant: {NICE.get(dominant, dominant)}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+        else:
+            st.warning(f"No data available for {selected_date}")
+
 # ==================================================================== TAB 3: MODEL PERFORMANCE
 with t3:
     st.subheader("Model Performance (Validation & Test)")
