@@ -245,8 +245,9 @@ t1, t2, t3, t4 = st.tabs([
 with t1:
     st.subheader("Current Forecast (Next 168 hours / 7 days)")
 
-    # AQI card
-    aqi_val, subs = compute_aqi({k: v["prediction"] for k, v in forecast.items() if k in POLLUTANTS})
+    # AQI card - use 1-hour horizon predictions (next hour)
+    next_hour_preds = {k.replace("_h1", ""): v["prediction"] for k, v in forecast.items() if k.endswith("_h1")}
+    aqi_val, subs = compute_aqi(next_hour_preds)
     if not np.isnan(aqi_val):
         cat_i = int(cat_idx([aqi_val])[0])
         dominant = max(subs, key=subs.get) if subs else "-"
@@ -279,6 +280,23 @@ with t1:
             })
     fc_df = pd.DataFrame(fc_data)
     st.dataframe(fc_df, use_container_width=True, hide_index=True)
+
+    # Today's Forecast (Next 24h) - Multi-horizon for all pollutants
+    st.markdown("### Today's Forecast (Next 24 Hours)")
+    st.caption("Model predicts at specific horizons: 1h, 3h, 6h, 12h, 24h")
+    today_horizons = [1, 3, 6, 12, 24]
+    today_data = []
+    for h in today_horizons:
+        row = {"Horizon": HORIZON_LABELS[h]}
+        for p in POLLUTANTS:
+            key = f"{p}_h{h}"
+            if key in forecast:
+                row[NICE[p]] = f"{forecast[key]['prediction']:.1f} {UNITS[p]}"
+            else:
+                row[NICE[p]] = "—"
+        today_data.append(row)
+    today_df = pd.DataFrame(today_data)
+    st.dataframe(today_df, use_container_width=True, hide_index=True)
 
 # TAB 2: By Pollutant
 with t2:
